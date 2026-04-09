@@ -1,0 +1,882 @@
+---
+title: "Cultural Curiosity Analyses"
+output: html_notebook
+---
+
+```{r Load packages}
+library(easypackages)
+libraries("broom", "dplyr", "ggplot2", "jsonlite",
+          "lme4", "lmerTest", "lubridate", "nnet", "purrr", "readr",
+          "viridis")
+
+# define "notin" function
+`%notin%` <- Negate(`%in%`)
+```
+
+## EXPERIMENT 1 - KIDS
+
+```{r Import kid data}
+kid_data <- read.csv("./Data/CulturalCuriosity_KidData.csv")
+
+# reorganize data
+kid_data <- kid_data %>%
+  mutate(Birthdate = mdy(DoB), TestingDate = mdy(Test_Date),
+         age_years_decimal = as.numeric(difftime(TestingDate, Birthdate, unit="weeks"))/52.25,
+         # calculate time spent watching familiar and unfamiliar videos
+         fam_time = case_when(Familiar_Video_Side == "Left" ~ LeftVideo_Time,
+                              Familiar_Video_Side == "Right" ~ RightVideo_Time),
+         unfam_time = case_when(Familiar_Video_Side == "Left" ~ RightVideo_Time,
+                              Familiar_Video_Side == "Right" ~ LeftVideo_Time),
+         total = fam_time + unfam_time,
+         # difference unfamiliar - familiar
+         diff = unfam_time - fam_time,
+         # proportion unfamiliar / total
+         propUnfam = (unfam_time) / (total),
+         Unfamiliar_Video_Side = case_when(Familiar_Video_Side == "Left" ~ "Right",
+                                           Familiar_Video_Side == "Right" ~ "Left"),
+         # determine which video child chose
+         Q1_type = case_when(Q1 == Familiar_Video_Side ~ "fam",
+                             Q1 == Unfamiliar_Video_Side ~ "unfam",
+                             Q1 == "Both" ~ "both",
+                             Q1 == "" ~ NA),
+         Q2_type = case_when(Q2 == Familiar_Video_Side ~ "fam",
+                             Q2 == Unfamiliar_Video_Side ~ "unfam",
+                             Q2 == "Both" ~ "both",
+                             Q2 == "" ~ NA),
+         Q3_type = case_when(Q3 == Familiar_Video_Side ~ "fam",
+                             Q3 == Unfamiliar_Video_Side ~ "unfam",
+                             Q3 == "Both" ~ "both",
+                             Q3 == "" ~ NA),
+         Q4_type = case_when(Q4 == Familiar_Video_Side ~ "fam",
+                             Q4 == Unfamiliar_Video_Side ~ "unfam",
+                             Q4 == "Both" ~ "both",
+                             Q4 == "" ~ NA),
+         Q5_type = case_when(Q5 == Familiar_Video_Side ~ "fam",
+                             Q5 == Unfamiliar_Video_Side ~ "unfam",
+                             Q5 == "Both" ~ "both",
+                             Q5 == "" ~ NA),
+         Q6_type = case_when(Q6 == Familiar_Video_Side ~ "fam",
+                             Q6 == Unfamiliar_Video_Side ~ "unfam",
+                             Q6 == "Both" ~ "both",
+                             Q6 == "" ~ NA))
+
+# select questions
+kid_resps <- kid_data[c(1,28,3,35:40)]
+kid_resps <- subset(kid_resps, !is.na(Q1_type))
+
+# add mean times to responses
+for (i in 1:nrow(kid_resps)){
+  thisSubj <- kid_resps$ID[i]
+  
+  thisTimes <- kid_data[kid_data$ID == thisSubj,]
+  
+  kid_resps$mFam[i] <- mean(thisTimes$fam_time)
+  kid_resps$mUnfam[i] <- mean(thisTimes$unfam_time)
+  kid_resps$mTotal[i] <- mean(thisTimes$total)
+  kid_resps$mPropUnfam[i] <- mean(thisTimes$propUnfam)
+  kid_resps$mDiff[i] <- mean(thisTimes$diff)
+}
+
+# Convert times from wide to long format
+kids_long <- data.frame()
+for (sub in unique(kid_data$ID)){
+  thisSubj <- subset(kid_data, ID == sub)
+  thisAge <- thisSubj$age_years_decimal[1]
+  thisGender <- thisSubj$Gender[1]
+  
+  for (i in 1:nrow(thisSubj)){
+    # context
+    thisContext <- thisSubj$Video_Context[i]
+    
+    famTime <- thisSubj$fam_time[i]
+    unfamTime <- thisSubj$unfam_time[i]
+    
+    kids_long <- rbind(kids_long, data.frame(ID = sub, age = thisAge, gender = thisGender, context = thisContext, trialN = i, condition = "familiar", time = famTime,
+                                               view = ifelse(famTime > 0, 1, 0)))
+    kids_long <- rbind(kids_long, data.frame(ID = sub, age = thisAge, gender = thisGender, context = thisContext, trialN = i, condition = "unfamiliar", time = unfamTime, 
+                                               view = ifelse(unfamTime > 0, 1, 0)))
+  }
+}
+
+# convert to factor, center & scale variables
+kids_long$conditionF <- as.factor(kids_long$condition)
+kids_long$contextF <- factor(kids_long$context, levels = c("Bus", "Play", "Class", "Fair"))
+kids_long$age_z <- scale(kids_long$age)
+kids_long$trial_z <- scale(kids_long$trialN)
+```
+
+```{r Kids - Model 1}
+# Model 1: Watch time ~ Condition*Age + Gender + Context + TrialNumber + (TrialNumber|ParticipantID)
+mod1_full <- lmer(time ~ conditionF*age_z + gender + contextF + trial_z + (trial_z | ID), data = kids_long)
+mod1_reduced <- lmer(time ~ conditionF + age_z + gender + trial_z + contextF + (trial_z | ID), data = kids_long)
+mod1_null <- lmer(time ~ trial_z + (trial_z | ID), data = kids_long)
+
+# Exploratory model: condition x context
+mod1_alt <- lmer(time ~ conditionF*contextF + gender + age_z + trial_z + (trial_z | ID), data = kids_long)
+
+# compare models
+anova(mod1_full, mod1_reduced) # full does not outperform reduced
+anova(mod1_reduced, mod1_null) # full does not outperform null
+anova(mod1_alt, mod1_null) # alt outperforms null
+
+# look at effects
+summary(mod1_null)
+summary(mod1_alt)
+
+# Means & SDs
+# Bus: unfamiliar vs. familiar
+mean(kids_long$time[kids_long$conditionF == "unfamiliar" & kids_long$contextF == "Bus"])
+sd(kids_long$time[kids_long$conditionF == "unfamiliar" & kids_long$contextF == "Bus"])
+mean(kids_long$time[kids_long$conditionF == "familiar" & kids_long$contextF == "Bus"])
+sd(kids_long$time[kids_long$conditionF == "familiar" & kids_long$contextF == "Bus"])
+```
+
+```{r Kids - Model 2}
+# Model 2: View ~ Condition*Age + Gender + Context + TrialNumber + (TrialNumber|ParticipantID)
+mod2_full <- glmer(view ~ conditionF*age_z + gender + contextF + trial_z + (trial_z | ID), data = kids_long, family = binomial(link = "logit"))
+mod2_reduced <- glmer(view ~ conditionF + age_z + gender + trial_z + contextF + (trial_z | ID), data = kids_long, family = binomial(link = "logit"))
+mod2_null <- glmer(view ~ trial_z + (trial_z | ID), data = kids_long, family = binomial(link = "logit"))
+
+# Exploratory model: condition x context
+mod2_alt <- glmer(view ~ conditionF*contextF + gender + age_z + trial_z + (trial_z | ID), data = kids_long, family = binomial(link = "logit"))
+
+# compare models
+anova(mod2_full, mod2_reduced) # full does not outperform reduced
+anova(mod2_reduced, mod2_null) # reduced marginally outperforms null
+
+anova(mod2_reduced, mod2_alt) # alt outperforms reduced
+anova(mod2_alt, mod2_null) # alt outperforms null
+
+# look at effects
+summary(mod2_reduced)
+summary(mod2_alt)
+
+# Means & SDs
+# girls vs. boys
+mean(kids_long$view[kids_long$gender == "F"])
+mean(kids_long$view[kids_long$gender == "M"])
+
+# Bus: unfamiliar vs. familiar
+mean(kids_long$view[kids_long$conditionF == "unfamiliar" & kids_long$contextF == "Bus"])
+mean(kids_long$view[kids_long$conditionF == "familiar" & kids_long$contextF == "Bus"])
+
+# Fair: unfamiliar vs. familiar
+mean(kids_long$view[kids_long$conditionF == "unfamiliar" & kids_long$contextF == "Fair"])
+mean(kids_long$view[kids_long$conditionF == "familiar" & kids_long$contextF == "Fair"])
+```
+
+
+```{r Kids - Questionnaire responses}
+## Q2: Which video were you more curious about?
+# exclude both responses
+q2_dat <- subset(kid_resps, Q2_type != "both")
+# convert resp to numeric (0 = fam, 1 = unfam)
+q2_dat$Q2_n <- as.numeric(as.factor(q2_dat$Q2_type))-1
+# z-score age
+q2_dat$age_z <- scale(q2_dat$age_years_decimal)
+
+# Did subjects give the two responses in equal proportion?
+q2_age <- glm(Q2_n ~ age_z, data = q2_dat, family = binomial(link = "logit"))
+
+# Did subjects' responses relate to their viewing time?
+q2_watch <- glm(Q2_n ~ mPropUnfam, data = q2_dat, family = binomial(link = "logit"))
+
+
+## Q3: Which video did you like more?
+# exclude both responses
+q3_dat <- subset(kid_resps, Q3_type != "both")
+# convert resp to numeric (0 = fam, 1 = unfam)
+q3_dat$Q3_n <- as.numeric(as.factor(q3_dat$Q3_type))-1
+# z-score age
+q3_dat$age_z <- scale(q3_dat$age_years_decimal)
+
+# Did subjects give the two responses in equal proportion?
+q3_age <- glm(Q3_n ~ age_z, data = q3_dat, family = binomial(link = "logit"))
+
+# Did subjects' responses relate to their viewing time?
+q3_watch <- glm(Q3_n ~ mPropUnfam, data = q3_dat, family = binomial(link = "logit"))
+
+
+## Q4: Which video did you want to learn more about?
+# exclude both responses
+q4_dat <- subset(kid_resps, Q4_type != "both")
+# convert resp to numeric (0 = fam, 1 = unfam)
+q4_dat$Q4_n <- as.numeric(as.factor(q4_dat$Q4_type))-1
+# z-score age
+q4_dat$age_z <- scale(q4_dat$age_years_decimal)
+
+# Did subjects give the two responses in equal proportion?
+q4_age <- glm(Q4_n ~ age_z, data = q4_dat, family = binomial(link = "logit"))
+
+# Did subjects' responses relate to their viewing time?
+q4_watch <- glm(Q4_n ~ mPropUnfam * age_z, data = q4_dat, family = binomial(link = "logit"))
+
+
+## Q5: Who do you want to play with?
+# exclude both responses
+q5_dat <- subset(kid_resps, Q5_type != "both")
+# convert resp to numeric (0 = fam, 1 = unfam)
+q5_dat$Q5_n <- as.numeric(as.factor(q5_dat$Q5_type))-1
+# z-score age
+q5_dat$age_z <- scale(q5_dat$age_years_decimal)
+
+# Did subjects give the two responses in equal proportion?
+q5_age <- glm(Q5_n ~ age_z, data = q5_dat, family = binomial(link = "logit"))
+
+# Did subjects' responses relate to their viewing time?
+q5_watch <- glm(Q5_n ~ mPropUnfam, data = q5_dat, family = binomial(link = "logit"))
+
+
+## View results
+# Curious
+print("Curious")
+summary(q2_age)
+nrow(q2_dat[q2_dat$Q2_type == "unfam",])
+nrow(q2_dat[q2_dat$Q2_type == "unfam" | q2_dat$Q2_type == "fam",])
+summary(q2_watch)
+
+# Like
+print("Like")
+summary(q3_age)
+nrow(q3_dat[q3_dat$Q3_type == "unfam",])
+nrow(q3_dat[q3_dat$Q3_type == "unfam" | q3_dat$Q3_type == "fam",])
+summary(q3_watch)
+
+# Learn
+print("Learn")
+summary(q4_age)
+nrow(q4_dat[q4_dat$Q4_type == "unfam",])
+nrow(q4_dat[q4_dat$Q4_type == "unfam" | q4_dat$Q4_type == "fam",])
+summary(q4_watch)
+
+# Play
+print("Play")
+summary(q5_age)
+nrow(q5_dat[q5_dat$Q5_type == "unfam",])
+nrow(q5_dat[q5_dat$Q5_type == "unfam" | q5_dat$Q5_type == "fam",])
+summary(q5_watch)
+```
+
+
+## EXPERIMENT 2 - ADULTS
+
+```{r Import data}
+# Set working directory where files are saved
+setwd("./Data/Adult_Data/")
+
+# Create list of data filenames
+txts <- list.files(pattern = ".txt$", recursive = T)
+
+# Function to import data from json file
+jatosToJSON <- function(txtFile){
+  # Read the text file from JATOS
+  df <- read_file(txtFile) %>%
+    # parse JSON into a data.frame
+    map_dfr(fromJSON, flatten=T)
+  
+  # add JATOS folder number to df
+  df$jatosN <- strsplit(strsplit(txtFile, "/")[[1]][3], "_")[[1]][2]
+  return(df)
+}
+
+# import data text files to a list of dfs
+dfs <- lapply(txts, jatosToJSON)
+
+# collate data
+
+# time data
+# add subj numbers and combine into 1 dataframe
+df <- data.frame()
+for (i in 1:length(dfs)){
+  thisDF <- dfs[[i]]$trials
+  thisDF$side <- dfs[[i]]$side
+  thisDF$subj <- i
+  thisDF$prolificPID <- dfs[[i]]$prolificPID
+  df <- rbind(df, thisDF)
+}
+
+# response data
+respDF <- data.frame()
+for (i in 1:length(dfs)){
+  thisDF <- dfs[[i]][c(3:ncol(dfs[[i]]))][1,]
+  thisDF$subj <- i
+  respDF <- plyr::rbind.fill(respDF, thisDF)
+}
+```
+
+```{r Exclusions}
+# Remove familiarization trials
+df <- df[-grep("Familiarization", df$stimulus1), ]
+
+# Some subjects messaged about experiment not loading properly
+# Removes 6 subj (many of these subj didn't finish exp)
+messaged <- c("677304a87eba207809e27c04","65181c2f753b188afdddd2c4","672268205351c30413c9837e","67c4d66e1bed49b6ee50da33","66a280c10221d728f1f23b30","65be937e8c2d66eb61e16520",
+              "6151e479b4ee16668948c7f2","661fee35973b5ff6fa3418ef","57d0a0bee3221e00015fe385","63a2844c9d6acbec7228a420","66441863c6ae7938f0e91254","6109e5a0f7755d8fcba8b50c",
+              "5fadeb340e10471fdeb5fbf5","661045b87d3e3a9bda51b367","614e1db25d100309de4ced13","5fc1fdd411437431e95276d2","6748b2de94a42de4ab1a3c89","67337b9fcd8ebffe61234019",
+              "67645851737cb4ecd2efcc3e")
+
+# make list of subjects who should be excluded,
+# and whose data is in the dataframe
+uhoh <- messaged[messaged %in% unique(df$prolificPID)]
+
+# remove those subjects from all data
+respDF <- subset(respDF, !(prolificPID %in% uhoh) )
+df <- subset(df, !(prolificPID %in% uhoh) )
+
+# How many subjects to start? (before exclusions)
+
+nrow(respDF) # 250 rows
+length(unique(respDF$prolificPID)) # 249 unique subjs - one subj participated twice
+
+# remove repeated subject
+# what subj
+repeated_subj <- respDF$prolificPID[duplicated(respDF$prolificPID)]
+
+# find both rows
+repeated_rows <- which(respDF$prolificPID == repeated_subj)
+respDF <- respDF[-c( max(repeated_rows) ),]
+
+# confirm removed correctly
+nrow(respDF) # 249 rows
+length(unique(respDF$prolificPID)) # 249 subjs!
+
+# do it again for time data
+subj_nums <- df$subj[df$prolificPID == repeated_subj]
+df <- subset(df, subj != max(subj_nums))
+
+length(unique(df$subj)) # 249!
+
+
+## PRE-REGISTERED EXCLUSIONS
+
+# 1. Attention checks - remove SUBJECTS who didn't correctly type attention check words (ignoring caps and spaces)
+respDF$excludeSubj <- 0
+for (i in 1:nrow(respDF)){
+  if (trimws(tolower(respDF$attn_1[i])) != "anemone"){
+    respDF$excludeSubj[i] <- 1
+  }
+  
+  if (trimws(tolower(respDF$attn_2[i])) != "lightbulb"){
+    respDF$excludeSubj[i] <- 2
+  }
+}
+
+# How many subjs are excluded based on attention checks?
+nrow(respDF[respDF$excludeSubj != 0,]) # 6
+
+# Remove those subjs
+resps <- subset(respDF, excludeSubj == 0)
+df <- subset(df, prolificPID %in% unique(resps$prolificPID))
+
+# How many subjects now?
+length(unique(resps$prolificPID)) # 243
+
+
+# 2. Remove individual TRIALS with less than 5 s combined total looking time
+
+# total number of trials
+nrow(df) # 1944
+
+# calculate total looking time per trial
+df$sumTime <- df$leftTime + df$rightTime
+
+# How many trials had less than 5s combined total looking time?
+nrow(df[df$sumTime < 5000,]) # 326 trials (out of 1944 - 16.8%)
+
+# Remove trials
+df.t <- subset(df, sumTime >= 5000)
+
+# How many subjects now?
+length(unique(df.t$prolificPID)) # 213
+# This removed all trials from 30 subjs
+
+# remove those subjs from respDF
+remove <- resps$prolificPID[resps$prolificPID %notin% unique(df.t$prolificPID)]
+resps.t <- subset(resps, prolificPID %notin% remove)
+length(unique(resps.t$prolificPID)) # 213 subj
+
+
+# 3. Remove subj with less than 5 s total looking on 4 or more trials
+# calculate number of trials per subj
+trialsPerSubj <- data.frame()
+for (s in unique(df.t$prolificPID)){
+  nTrials <- nrow(df.t[df.t$prolificPID == s,])
+  trialsPerSubj <- rbind(trialsPerSubj, data.frame(prolificPID = s, nTrials))
+}
+
+# How many subjects had 5s or less on 4 or more trials?
+nrow(trialsPerSubj[trialsPerSubj$nTrials < 5,]) # 11
+
+# Remove subjects
+times <- subset(df.t, prolificPID %in% trialsPerSubj$prolificPID[trialsPerSubj$nTrials > 4])
+textResps <- subset(resps.t, prolificPID %in% unique(times$prolificPID))
+
+
+
+## After exclusions
+
+# Number of subjects
+length(unique(textResps$prolificPID)) # 202
+length(unique(times$prolificPID)) # should be the same as line above
+
+# Number of trials
+nrow(times)
+```
+
+```{r Organize data}
+# Calculate difference in watch time per trial (unfamiliar - familiar)
+# and proportion watching unfamiliar (out of total watch time)
+times <- times %>%
+  mutate(diff = case_when(side == "familiar_left" ~ rightTime - leftTime,
+                          side == "familiar_right" ~ leftTime - rightTime),
+         propUnfam = case_when(side == "familiar_left" ~ rightTime / (leftTime + rightTime),
+                               side == "familiar_right" ~ leftTime / (leftTime + rightTime)))
+
+# For each subject, 
+# Calculate avg watch times -- familiar, unfamiliar, total, and difference (unfam - fam)
+# Add to df with responses to end questions (like & curious)
+respDF_org <- textResps[c(3,7:18)]
+
+for (sub in respDF_org$prolificPID){
+  thisSubj <- subset(times, prolificPID == sub)
+  
+  meanUnfam <- ifelse(thisSubj$side[1] == "familiar_left", mean(thisSubj$rightTime), mean(thisSubj$leftTime))
+  respDF_org$meanUnfam[respDF_org$prolificPID == sub] <- meanUnfam
+  
+  meanFam <- ifelse(thisSubj$side[1] == "familiar_left", mean(thisSubj$leftTime), mean(thisSubj$rightTime))
+  respDF_org$meanFam[respDF_org$prolificPID == sub] <- meanFam
+  
+  meanTotal <- mean(thisSubj$rightTime + thisSubj$leftTime)
+  respDF_org$meanTotal[respDF_org$prolificPID == sub] <- meanTotal
+  
+  meanDiff <- mean(thisSubj$diff)
+  respDF_org$meanDiff[respDF_org$prolificPID == sub] <- meanDiff
+  
+  meanPropUnfam <- mean(thisSubj$propUnfam)
+  respDF_org$meanPropUnfam[respDF_org$prolificPID == sub] <- meanPropUnfam
+}
+```
+
+```{r Convert data to long format for models}
+# add trial N per subj
+times <- times %>%
+  group_by(prolificPID) %>%
+  mutate(trialN = row_number())
+
+# convert to long format
+times_long <- data.frame()
+for (sub in unique(times$prolificPID)){
+  thisSubj <- subset(times, prolificPID == sub)
+  
+  for (i in 1:nrow(thisSubj)){
+    # add context
+    thisContext <- strsplit(thisSubj$stimulus1[i], "_")[[1]][2]
+    
+    famTime <- ifelse(thisSubj$side[i] == "familiar_right", thisSubj$rightTime[i], thisSubj$leftTime[i])
+    unfamTime <- ifelse(thisSubj$side[i] == "familiar_right", thisSubj$leftTime[i], thisSubj$rightTime[i])
+    
+    times_long <- rbind(times_long, data.frame(prolificPID = sub, context = thisContext, trialN = i, condition = "familiar", time = famTime,
+                                               view = ifelse(famTime > 0, 1, 0)))
+    times_long <- rbind(times_long, data.frame(prolificPID = sub, context = thisContext, trialN = i, condition = "unfamiliar", time = unfamTime, 
+                                               view = ifelse(unfamTime > 0, 1, 0)))
+  }
+}
+
+times_long$subject <- as.numeric(as.factor(times_long$prolificPID))
+times_long$conditionF <- as.factor(times_long$condition)
+times_long$contextF <- as.factor(times_long$context)
+```
+
+```{r Model 1}
+# Model 1: Watch_Time ~ Condition*Context + TrialNumber + (TrialNumber|ParticipantID)
+# Note: Divide by 100 = convert to seconds
+model1_full <- lmer(time/1000 ~ conditionF * contextF + trialN + (trialN | subject), data = times_long)
+model1_reduced <- lmer(time/1000 ~ conditionF + contextF + trialN + (trialN | subject), data = times_long)
+model1_null <- lmer(time/1000 ~ trialN + (trialN | subject), data = times_long)
+
+# compare models
+anova(model1_full, model1_reduced) # full model not sig better than reduced
+anova(model1_reduced, model1_null) # reduced better than null!
+
+# effects
+summary(model1_full)
+summary(model1_reduced) # condition extremely significant
+
+# Means & SDs
+mean(times_long$time[times_long$conditionF == "unfamiliar"])/1000
+sd(times_long$time[times_long$conditionF == "unfamiliar"])/1000
+mean(times_long$time[times_long$conditionF == "familiar"])/1000
+sd(times_long$time[times_long$conditionF == "familiar"])/1000
+```
+
+
+```{r Model 2}
+# Model 2: Views ~ Condition*Context + TrialNumber + (TrialNumber|ParticipantID)
+model2_full <- glmer(view ~ conditionF*contextF + trialN + (1| subject), data = times_long, family = binomial(link = "logit"))
+model2_reduced <- glmer(view ~ conditionF + contextF + trialN + (1| subject), data = times_long, family = binomial(link = "logit"))
+model2_null <- glmer(view ~ trialN + (1 | subject), data = times_long, family = binomial(link = "logit"))
+
+# compare models
+anova(model2_full, model2_reduced) # full model not sig better than reduced
+anova(model2_reduced, model2_null) # reduced NOT better than null
+
+# look at effects
+summary(model2_null) # trialN significant
+# Likelihood of viewing a video increased with trial N, no difference by condition
+# Probably just suggests that subjects figured out how to do the task
+
+# % subj viewing on trial 1 vs. 8
+mean(times_long$view[times_long$trialN == 1])
+mean(times_long$view[times_long$trialN == 8])
+```
+
+```{r Model 3 "Like"}
+# Model 3: Questionnaire Response ~ Average_Proportion_Looking
+
+# Convert questionnaire responses into factors
+respDF_org$like <- as.factor(respDF_org$q1_choice)
+respDF_org$curious <- as.factor(respDF_org$q3_choice)
+
+# Set "unfamiliar" as reference level
+respDF_org <- within(respDF_org, like <- relevel(like, ref = 3))
+respDF_org <- within(respDF_org, curious <- relevel(curious, ref = 3))
+
+
+# Question 1: "Which did you like better?"
+
+# Did subjects give the three responses in equal proportion?
+nsubj_like <- respDF_org %>%
+  group_by(q1_choice) %>%
+  summarize(n = n()) %>%
+  mutate(label = paste("N = ", n, sep = "")) # label for plot
+
+chisq.test(nsubj_like$n, p = c(1/3, 1/3, 1/3))
+nsubj_like
+
+# Pre-registered model
+model3_like <- multinom(like ~ meanPropUnfam, data = respDF_org, family = multinomial)
+model3_like_null <- multinom(like ~ 1, data = respDF_org, family = multinomial)
+
+# compare models
+anova(model3_like, model3_like_null) # full preferred over null
+
+# view model
+tidy(model3_like, conf.int = T)
+
+# compute z and p-values
+model3_like_coeffs <- summary(model3_like)$coefficients
+model3_like_std_errors <- summary(model3_like)$standard.errors
+model3_like_z_scores <- model3_like_coeffs / model3_like_std_errors
+model3_like_p_values <- 2 * (1 - pnorm(abs(model3_like_z_scores)))
+
+model3_like_coeffs
+model3_like_std_errors
+model3_like_z_scores
+model3_like_p_values
+
+# Calculate average proportion looking (to unfam) per response
+mean(respDF_org$meanPropUnfam[respDF_org$like == "familiar"])
+sd(respDF_org$meanPropUnfam[respDF_org$like == "familiar"])
+
+mean(respDF_org$meanPropUnfam[respDF_org$like == "neither"])
+sd(respDF_org$meanPropUnfam[respDF_org$like == "neither"])
+
+mean(respDF_org$meanPropUnfam[respDF_org$like == "unfamiliar"])
+sd(respDF_org$meanPropUnfam[respDF_org$like == "unfamiliar"])
+
+# Post-hoc comparison: Does prop_unfam differ for all three responses?
+pairwise.t.test(x = respDF_org$meanPropUnfam, g = respDF_org$like, p.adjust.method = "holm")
+```
+
+```{r Model 3 "Curious"}
+# Question 2: "Which were you more curious about?"
+
+# Did subjects give the three responses in equal proportion?
+nsubj_curious <- respDF_org %>%
+  group_by(q3_choice) %>%
+  summarize(n = n()) %>%
+  mutate(label = paste("N = ", n, sep = "")) # label for plot
+
+chisq.test(nsubj_curious$n, p = c(1/3, 1/3, 1/3))
+nsubj_curious
+
+# Pre-registered model
+model3_curious <- multinom(curious ~ meanPropUnfam, data = respDF_org, family = multinomial)
+model3_curious_null <- multinom(curious ~ 1, data = respDF_org, family = multinomial)
+
+# compare models
+anova(model3_curious, model3_curious_null)
+
+# view model
+tidy(model3_curious, conf.int = T)
+
+# compute z and p-values
+model3_curious_coeffs <- summary(model3_curious)$coefficients
+model3_curious_std_errors <- summary(model3_curious)$standard.errors
+model3_curious_z_scores <- model3_curious_coeffs / model3_curious_std_errors
+model3_curious_p_values <- 2 * (1 - pnorm(abs(model3_curious_z_scores)))
+
+model3_curious_coeffs
+model3_curious_std_errors
+model3_curious_z_scores
+model3_curious_p_values
+
+# Calculate average proportion looking (to unfam) per response
+mean(respDF_org$meanPropUnfam[respDF_org$curious == "familiar"])
+sd(respDF_org$meanPropUnfam[respDF_org$curious == "familiar"])
+
+mean(respDF_org$meanPropUnfam[respDF_org$curious == "neither"])
+sd(respDF_org$meanPropUnfam[respDF_org$curious == "neither"])
+
+mean(respDF_org$meanPropUnfam[respDF_org$curious == "unfamiliar"])
+sd(respDF_org$meanPropUnfam[respDF_org$curious == "unfamiliar"])
+
+# Post-hoc comparison: Does prop_unfam differ for all three responses?
+pairwise.t.test(x = respDF_org$meanPropUnfam, g = respDF_org$curious, p.adjust.method = "holm")
+```
+
+### Figures
+
+```{r Figure 1}
+# Figure 1: Difference in watch time by culture
+
+# organize data by subject and condition
+kids_avg <- kids_long %>%
+  group_by(ID, conditionF) %>%
+  summarize(meanTime = mean(time))
+
+# Fig1A: Time watching by culture
+p1a <- ggplot(kids_avg, aes(x = conditionF, y = meanTime, color = conditionF))+
+  geom_violin()+
+  geom_point(alpha = .15, size = 2, position = position_jitter(width = .25, height = 0, seed = 3))+
+  stat_summary(aes(fill = conditionF), alpha = .75, fun = mean, shape = 23, size = 1)+
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = .25, size = .75)+
+  theme_classic(base_size=12)+
+  theme(aspect.ratio=1, legend.position = "none")+
+  scale_y_continuous(limits = c(0, 30), breaks = seq(0,30,10))+
+  labs(x = "culture", y = "time watching (s)", fill = "Culture", color = "Culture")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+# Fig1B: Time watching by culture x context
+kid_data$contextF <- factor(kid_data$Video_Context, 
+                            levels = c("Bus", "Play", "Class", "Fair"),
+                            labels = c("bus", "play", "class", "fair"))
+p1b <- ggplot(kid_data, aes(x = contextF, y = diff, color = contextF))+
+  geom_hline(yintercept = 0, linetype = 2, color = "gray")+
+  geom_violin(alpha = .5)+
+  geom_point(alpha = .15, size = 2, position = position_jitter(width = .25, height = 0, seed = 3))+
+  stat_summary(aes(fill = contextF),alpha = .75, fun = mean, shape = 23, size = 1, position = position_dodge(.9))+
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = .25, size = .75, position = position_dodge(.9))+
+  theme_classic(base_size=12)+
+  theme(aspect.ratio=1, legend.position = "none",
+        axis.title.y = element_text(margin = margin(r = 35)))+
+  scale_y_continuous(limits = c(-30, 30), breaks = seq(-30,30,10))+
+  labs(x = "context", y = "difference in time watching")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+p1a
+p1b
+```
+
+
+```{r Figure 2}
+# Fig 2A: Questionnaire responses
+
+# change both to NA
+kid_resps[kid_resps == "both"] <- NA
+# subset to relevant columns
+plot_resps <- kid_resps[c(1, 5:8)]
+# convert to long format
+plot_resps_long <- plot_resps %>%
+  tidyr::pivot_longer(cols = starts_with("Q"),
+               names_to = "Question",
+               values_to = "Response")
+
+# Convert to factors
+plot_resps_long$QF <- factor(plot_resps_long$Question, 
+                             levels = c("Q2_type", "Q4_type", "Q3_type", "Q5_type"),
+                             labels = c("curious", "learn", "like", "play"))
+plot_resps_long$RespF <- factor(plot_resps_long$Response, 
+                                levels = c("fam", "unfam"),
+                                labels = c("Familiar", "Unfamiliar"))
+
+# summarize responses
+resp_sum <- plot_resps_long %>%
+  group_by(QF, RespF) %>%
+  summarize(nSubj = n())
+# remove NAs
+resp_sum <- resp_sum[complete.cases(resp_sum),]
+# calculate %s
+resp_sum <- resp_sum %>%
+  group_by(QF) %>%
+  mutate(nTotal = sum(nSubj, na.rm = TRUE),
+         percent = nSubj/nTotal,
+         ypos = case_when(RespF == "Familiar" ~ .95,
+                          RespF == "Unfamiliar" ~ .05),
+         label = paste("N = ", nSubj, sep=""))
+
+# plot
+p2a <- ggplot(resp_sum, aes(x = QF, y = percent, fill = RespF, color = RespF))+
+  geom_hline(yintercept = .5, linetype = 2, color = "gray")+
+  geom_bar(stat = "identity", alpha = .5, linewidth = 1)+
+  geom_text(aes(label = label, y = ypos), 
+            size = 4, color = "black")+
+  theme_classic(base_size = 12)+theme(aspect.ratio = 1)+
+  scale_y_continuous(labels = c(0, 25, 50, 75, 100))+
+  labs(x = "question", y = "% responses", fill = "Response", color = "Response")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+
+
+# Fig2B: Watching by curious
+q2_dat$Q2_typeF <- factor(q2_dat$Q2_type, levels = c("fam", "unfam"),
+                          labels = c("familiar", "unfamiliar"))
+# Create df for plot labels
+nsubj_curious_k <- q2_dat %>%
+  group_by(Q2_typeF) %>%
+  summarize(n = n()) %>%
+  mutate(label = paste("N = ", n, sep = "")) # label for plot
+
+p2b <- ggplot(q2_dat, aes(x = Q2_typeF, y = mPropUnfam, color = Q2_typeF))+
+  geom_hline(yintercept = .5, linetype = 2, color = "gray")+
+  geom_smooth(method = "lm")+
+  geom_violin(alpha = .5)+
+  geom_text(inherit.aes = F, data = nsubj_curious_k, aes(x = Q2_typeF, y = .025, label = label), 
+            size = 4, color = "black")+
+  geom_point(alpha = .25, size = 2, position = position_jitter(width = .1, height = 0, seed = 3))+
+  stat_summary(aes(fill = Q2_type), alpha = .75, fun = mean, shape = 23, size = 1)+
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = .25, size = .75)+
+  scale_y_continuous(labels = c(0, 25, 50, 75, 100), limits = c(0,1))+
+  theme_classic(base_size=12)+
+  theme(aspect.ratio=1, legend.position = "none")+
+  labs(x = "Which video were you more curious about?", y = "% time watching unfamiliar")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+p2a
+p2b
+```
+
+
+```{r Figure 3}
+# Figure 3a: time viewing by culture
+
+# calculate average viewing time per subj per condition
+times_subj <- times_long %>%
+  group_by(subject, conditionF) %>%
+  summarize(avg_time = mean(time))
+
+p3a <- ggplot(times_subj, aes(x = conditionF, y = avg_time/1000, color = conditionF))+
+  geom_violin()+
+  geom_point(alpha = .25, size = 2, position = position_jitter(width = .25, height = 0, seed = 3))+
+  stat_summary(aes(fill = conditionF), alpha = .75, fun = mean, shape = 23, size = 1)+
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = .25, size = .75)+
+  theme_classic(base_size=12)+
+  theme(aspect.ratio=1, legend.position="none")+
+  scale_y_continuous(limits = c(0, 30), breaks = seq(0,30,10))+
+  labs(x = "culture", y = "time watching (s)")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+# Figure 3b: Time watching by culture x context
+
+# prep data
+cul_con_sub <- data.frame()
+for (subj in unique(times_long$subject)){
+  thisSubj <- subset(times_long, subject == subj)
+  for (context in unique(thisSubj$contextF)){
+    time_unfam <- times_long$time[times_long$subject == subj & times_long$contextF == context & times_long$conditionF == "unfamiliar"]
+    time_fam <- times_long$time[times_long$subject == subj & times_long$contextF == context & times_long$conditionF == "familiar"]
+    time_diff <- time_unfam - time_fam
+    cul_con_sub <- rbind(cul_con_sub, data.frame(subject = subj, context, time_unfam, time_fam, time_diff))
+  }
+}
+
+# convert context to factor
+cul_con_sub$contextF <- factor(cul_con_sub$context, 
+                               levels = c("Schoolbus", "Play", "Class", "Fair"),
+                               labels = c("bus", "play", "class", "fair"))
+
+
+p3b <- ggplot(cul_con_sub, aes(x = contextF, y = time_diff/1000, color = contextF))+
+  geom_hline(yintercept = 0, linetype = 2, color = "gray")+
+  geom_violin(alpha = .5)+
+  geom_point(alpha = .15, size = 2, position = position_jitter(width = .25, height = 0, seed = 3))+
+  stat_summary(aes(fill = contextF), alpha = .75, fun = mean, shape = 23, size = 1)+
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = .25, size = .75)+
+  theme_classic(base_size=12)+
+  theme(aspect.ratio=1, legend.position="none",
+        axis.title.y = element_text(margin = margin(r = 35)))+
+  scale_y_continuous(limits = c(-30, 30), breaks = seq(-30,30,10))+
+  labs(x = "context", y = "difference in time watching")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+p3a
+p3b
+```
+
+```{r Figure 4}
+# Figure 4a: Questionnaire responses
+
+# subset to relevant columns
+plot_respDF <- respDF_org[c(1, 4, 7)]
+# convert to long format
+plot_respDF_long <- plot_respDF %>%
+  tidyr::pivot_longer(cols = starts_with("q"),
+               names_to = "Question",
+               values_to = "Response")
+
+plot_respDF_long$QF <- factor(plot_respDF_long$Question, 
+                              levels = c("q3_choice", "q1_choice"),
+                              labels = c("curious", "like"))
+
+plot_respDF_long$RespF <- factor(plot_respDF_long$Response, 
+                                 levels = c("familiar", "neither", "unfamiliar"),
+                                 labels = c("Familiar", "Neither", "Unfamiliar"))
+
+# summarize responses
+respDF_sum <- plot_respDF_long %>%
+  group_by(QF, RespF) %>%
+  summarize(nSubj = n())
+
+# calculate %s
+respDF_sum <- respDF_sum %>%
+  group_by(QF) %>%
+  mutate(nTotal = sum(nSubj, na.rm = TRUE),
+         percent = nSubj/nTotal) %>%
+  ungroup() %>%
+  mutate(ypos = case_when(RespF == "Familiar" ~ .965,
+                          RespF == "Neither" & QF == "curious" ~ .615,
+                          RespF == "Neither" & QF == "like" ~ .4,
+                          RespF == "Unfamiliar" ~ 0.05),
+         label = paste("N = ", nSubj, sep=""))
+# plot
+p4a <- ggplot(respDF_sum, aes(x = QF, y = percent, fill = RespF, color = RespF))+
+  geom_hline(yintercept = .5, linetype = 2, color = "gray")+
+  geom_bar(stat = "identity", alpha = .5, linewidth = 1)+
+  geom_text(aes(label = label, y = ypos), 
+            size = 4, color = "black")+
+  theme_classic(base_size = 12)+theme(aspect.ratio = 1)+
+  scale_y_continuous(labels = c(0, 25, 50, 75, 100))+
+  labs(x = "question", y = "% responses", fill = "Response", color = "Response")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+
+# Figure 4b: Watching by curious
+p4b <- ggplot(respDF_org, aes(x = q3_choice, y = meanPropUnfam, color = q3_choice))+
+  geom_hline(yintercept = 0.5, linetype = 2, color = "gray")+
+  geom_violin(alpha = .5)+
+  geom_point(alpha = .25, size = 2, position = position_jitter(width = .1, height = 0, seed = 3))+
+  geom_text(data = nsubj_curious, aes(x = q3_choice, label = label), 
+            size = 4, position = position_stack(vjust = -.05), color = "black")+
+  stat_summary(aes(fill = q3_choice), alpha = .75, fun = mean, shape = 23, size = 1)+
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = .5)+
+  scale_y_continuous(limits = c(-.05,1), breaks = seq(0,1,.25), labels = c(0,25,50,75,100))+
+  theme_classic(base_size=12)+
+  theme(aspect.ratio=1, legend.position="none")+
+  labs(x = "Which video were you more curious about?", y = "% time watching unfamiliar")+
+  scale_color_viridis_d(begin = 0, end = .5)+scale_fill_viridis_d(begin = 0, end = .5)
+
+p4a
+p4b
+```
+
+
